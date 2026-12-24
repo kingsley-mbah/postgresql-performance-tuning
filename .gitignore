@@ -1,0 +1,8 @@
+.env
+results/
+*.log
+__pycache__/
+*.pyc
+.venv/
+*.pem
+*.key

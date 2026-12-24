@@ -1,0 +1,62 @@
+name: PostgreSQL lab checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m unittest discover -s tests -v
+
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: perf_lab
+          POSTGRES_USER: postgres
+          # Ephemeral CI-only fixture, not a real user credential.
+          POSTGRES_PASSWORD: ci-only-fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d perf_lab"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGDATABASE: perf_lab
+      PGPASSWORD: ci-only-fixture
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - run: |
+          mkdir -p results
+          psql -X -v ON_ERROR_STOP=1 -v rows=10000 -f sql/00_setup.sql
+          psql -XAtq -v ON_ERROR_STOP=1 -f sql/01_lookup_plan.sql > results/before.json
+          psql -X -v ON_ERROR_STOP=1 -f sql/02_add_index.sql
+          psql -XAtq -v ON_ERROR_STOP=1 -f sql/01_lookup_plan.sql > results/after.json
+          python scripts/compare_plans.py results/before.json results/after.json
+          psql -X -v ON_ERROR_STOP=1 -f sql/03_index_strategies.sql
+          psql -X -v ON_ERROR_STOP=1 -f sql/04_diagnostics.sql
+          psql -X -v ON_ERROR_STOP=1 -f sql/06_vacuum_lab.sql
+          psql -X -v ON_ERROR_STOP=1 -f sql/07_partitioning.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/integration.sql
