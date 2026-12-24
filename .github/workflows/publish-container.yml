@@ -1,0 +1,54 @@
+name: Test and publish container
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/publish-container.yml"
+      - "assistant/**"
+      - "dba_toolkit/**"
+      - "scripts/**"
+      - "sql/**"
+      - "runbooks/**"
+      - "tests/**"
+      - "requirements.txt"
+      - "pyproject.toml"
+      - "runtime.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/kingsley-mbah/postgresql-performance-toolkit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Build local demo image
+        run: |
+          docker build --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$IMAGE:$GITHUB_SHA" .
+      - name: Smoke test without cloud credentials
+        run: |
+          docker run --rm "$IMAGE:$GITHUB_SHA" python scripts/health_check.py --help
+          docker run --rm "$IMAGE:$GITHUB_SHA" python scripts/compare_plans.py --help
+      - name: Publish commit tag and latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$GITHUB_SHA"
+          docker tag "$IMAGE:$GITHUB_SHA" "$IMAGE:latest"
+          docker push "$IMAGE:latest"
+          docker logout ghcr.io
